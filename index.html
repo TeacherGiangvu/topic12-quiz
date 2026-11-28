@@ -62,7 +62,7 @@
     <label for="pname">Full name</label>
     <input id="pname" maxlength="40" placeholder="e.g. Nguyen Van A" autocomplete="off">
     <div class="row" style="margin-top:20px"><button class="primary" id="go" disabled>Start quiz</button></div>
-    <p class="note"><a href="#results" id="adm" style="color:#777">Teacher: results &amp; Excel</a><br><br>Enter your name, then answer 5 questions. Your score and time are recorded.</p>
+    <p class="note"><a href="#results" id="adm" style="color:#777">Teacher: results &amp; Excel</a> <span id="conn" style="color:#e03131;display:none">· ⚠ Not connected to the Google Sheet</span><br><br>Enter your name, then answer 5 questions. Your score and time are recorded.</p>
   </section>
 
   <section id="quiz" class="card hide">
@@ -75,7 +75,7 @@
 
   <section id="result" class="card hide">
     <h1 id="rname">Well done!</h1>
-    <p class="sub">Your result has been recorded.</p>
+    <p class="sub" id="recmsg">Your result has been recorded.</p>
     <div class="big" id="rscore"></div>
     <div class="stats"><div><b id="rcorrect"></b>correct</div><div><b id="rtime"></b>total time</div></div>
     <div id="review"></div>
@@ -85,6 +85,7 @@
   <section id="admin" class="card hide">
     <h1>Results</h1>
     <p class="sub" id="cnt"></p>
+    <div class="stats" id="stats"></div>
     <div style="overflow-x:auto"><table id="tbl"></table></div>
     <div class="row" style="gap:10px;flex-wrap:wrap"><button class="primary" id="xlsx">Export to Excel</button><button id="clear" style="background:#e03131;color:#fff">Clear</button><button id="back" style="background:#223771;color:#fff">Back</button></div>
   </section>
@@ -119,6 +120,12 @@ function send(obj){
     fetch(ENDPOINT, {method:'POST', mode:'no-cors', headers:{'Content-Type':'text/plain;charset=utf-8'},
       body: JSON.stringify(Object.assign({quiz:QUIZ_ID, sid, name:player.name, cls:'', t:Date.now()}, obj))}).catch(()=>{});
   }catch(e){}
+}
+let online = null;
+function checkConn(){
+  if(!ENDPOINT){ online=false; $('conn').style.display=''; return; }
+  fetch(ENDPOINT).then(r=>r.text()).then(t=>{ online = t.indexOf('endpoint OK')>-1; }).catch(()=>{ online=false; })
+   .finally(()=>{ $('conn').style.display = online ? 'none' : ''; });
 }
 const fmt = ms => { const s = Math.round(ms/1000); return Math.floor(s/60) + ':' + String(s%60).padStart(2,'0'); };
 function show(id){ ['start','quiz','result','admin'].forEach(s=>$(s).classList.toggle('hide', s!==id)); }
@@ -183,6 +190,7 @@ function finish(){
     a.textContent = (r.ok ? 'Your answer: ' + Q.opts[Q.ans] : 'Your answer: ' + Q.opts[r.choice] + '  →  Correct: ' + Q.opts[Q.ans]) + '. ' + Q.why;
     d.append(t, a); $('review').appendChild(d);
   });
+  $('recmsg').textContent = online===false ? 'Your result is saved on this device. Please show this screen to your teacher.' : 'Your result has been recorded.';
   show('result');
 }
 document.addEventListener('keydown', e=>{
@@ -194,14 +202,31 @@ function saveRec(r){ const a=loadRecs(); a.push(r); try{localStorage.setItem(STO
 $('again').onclick = () => { $('pname').value=''; chk(); show('start'); window.scrollTo(0,0); };
 const esc = s => String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 function showAdmin(){
-  const a=loadRecs(); $('cnt').textContent=a.length+' result(s) saved on this device.';
-  $('tbl').innerHTML='<tr><th>#</th><th>Name</th><th>Score</th><th>Time</th></tr>'+a.map((r,n)=>'<tr><td>'+(n+1)+'</td><td>'+esc(r.name)+'</td><td>'+r.score+'/'+r.total+'</td><td>'+fmt(r.secs*1000)+'</td></tr>').join('');
   show('admin');
+  let key=sessionStorage.getItem('t12key')||'';
+  if(!key){ key=prompt('Teacher access code:')||''; if(!key){ show('start'); return; } }
+  $('cnt').textContent='Loading from Google Sheet...'; $('tbl').innerHTML=''; $('stats').innerHTML='';
+  fetch(ENDPOINT+'?action=results&key='+encodeURIComponent(key)).then(r=>r.json()).then(d=>{
+    if(!d.ok){ sessionStorage.removeItem('t12key'); $('cnt').textContent='Wrong access code. Reload and try again.'; return; }
+    sessionStorage.setItem('t12key',key); renderAdmin(d.rows);
+  }).catch(()=>{ $('cnt').textContent='Cannot reach the server (showing results saved on this device only).'; renderAdmin(loadRecs().map(r=>({name:r.name,status:'Xong',score:r.score,total:r.total,secs:r.secs,q:[]})),true); });
+}
+function renderAdmin(rows,local){
+  const done=rows.filter(r=>r.status==='Xong'), n=done.length;
+  const avg=n?(done.reduce((a,r)=>a+Number(r.score),0)/n):0, avgT=n?Math.round(done.reduce((a,r)=>a+Number(r.secs||0),0)/n):0;
+  if(!local) $('cnt').textContent=rows.length+' student(s): '+n+' finished, '+(rows.length-n)+' in progress.';
+  const wrong=[0,1,2,3,4].map(i=>done.filter(r=>String(r.q[i]||'').indexOf('✗')>-1).length);
+  $('stats').innerHTML='<div><b>'+avg.toFixed(1)+'</b>avg score</div><div><b>'+fmt(avgT*1000)+'</b>avg time</div><div><b>'+(wrong.indexOf(Math.max(...wrong))+1)+'</b>hardest Q</div>';
+  const sorted=rows.slice().sort((x,y)=>(y.score-x.score)||((x.secs||9e9)-(y.secs||9e9)));
+  $('tbl').innerHTML='<tr><th>#</th><th>Name</th><th>Status</th><th>Score</th><th>Time</th><th>Q1</th><th>Q2</th><th>Q3</th><th>Q4</th><th>Q5</th></tr>'+sorted.map((r,i)=>'<tr><td>'+(i+1)+'</td><td>'+esc(r.name)+'</td><td>'+esc(r.status)+'</td><td>'+r.score+'/'+r.total+'</td><td>'+(r.secs?fmt(r.secs*1000):'')+'</td>'+[0,1,2,3,4].map(k=>'<td>'+esc(String(r.q[k]||'').replace(/\s*\(.*\)/,''))+'</td>').join('')+'</tr>').join('')
+   +'<tr><td></td><td><b>Wrong per Q</b></td><td></td><td></td><td></td>'+wrong.map(w=>'<td><b>'+w+'</b></td>').join('')+'</tr>';
+  window._rows=sorted;
 }
 $('adm').onclick = e => { e.preventDefault(); showAdmin(); };
 $('back').onclick = () => show('start');
-$('clear').onclick = () => { if(confirm('Clear all results saved on this device?')){ localStorage.removeItem(STORE_KEY); showAdmin(); } };
+$('clear').onclick = () => { if(confirm('Clear results saved on this device only? (Google Sheet is not affected)')){ localStorage.removeItem(STORE_KEY); showAdmin(); } };
 if(location.hash==='#results') showAdmin();
+checkConn();
 /* ===== Minimal .xlsx writer (no libraries, works offline) ===== */
 const crcT=(()=>{const t=[];for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0;}return t;})();
 function crc32(b){let c=0xFFFFFFFF;for(let i=0;i<b.length;i++)c=crcT[(c^b[i])&255]^(c>>>8);return (c^0xFFFFFFFF)>>>0;}
