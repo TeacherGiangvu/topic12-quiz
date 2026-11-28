@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quick Quiz – Topic 12: Parts of an Article</title>
+<style>
+:root{--blue:#1b4f9c;--blue2:#e8f0fb;--green:#1e8e4e;--red:#c62828;--ink:#1d2433;--bg:#f4f6fb}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);min-height:100vh;display:flex;justify-content:center}
+.wrap{width:100%;max-width:560px;padding:18px}
+.card{background:#fff;border-radius:16px;padding:22px;box-shadow:0 4px 18px rgba(20,40,90,.08);margin-bottom:14px}
+h1{font-size:22px;margin:0 0 4px;color:var(--blue)}
+.sub{color:#5a6478;font-size:14px;margin-bottom:16px}
+input[type=text]{width:100%;padding:14px;font-size:17px;border:2px solid #cfd8ea;border-radius:12px;outline:none}
+input[type=text]:focus{border-color:var(--blue)}
+button{font:inherit;cursor:pointer}
+.btn{display:block;width:100%;margin-top:14px;padding:14px;font-size:17px;font-weight:600;color:#fff;background:var(--blue);border:0;border-radius:12px}
+.btn:disabled{opacity:.4;cursor:default}
+.btn.alt{background:#fff;color:var(--blue);border:2px solid var(--blue)}
+.prog{height:8px;background:#dfe6f4;border-radius:6px;overflow:hidden;margin-bottom:12px}
+.prog i{display:block;height:100%;background:var(--blue);transition:width .3s}
+.meta{display:flex;justify-content:space-between;font-size:13px;color:#5a6478;margin-bottom:8px}
+.q{font-size:19px;font-weight:600;line-height:1.35;margin-bottom:14px}
+.opt{display:flex;gap:12px;align-items:center;width:100%;text-align:left;padding:13px 14px;margin-bottom:10px;background:var(--blue2);border:2px solid transparent;border-radius:12px;font-size:16px}
+.opt b{flex:0 0 30px;height:30px;line-height:30px;text-align:center;border-radius:50%;background:#fff;color:var(--blue)}
+.opt.ok{background:#dff3e6;border-color:var(--green)}
+.opt.bad{background:#fbe1e1;border-color:var(--red)}
+.opt[disabled]{cursor:default}
+.why{margin-top:6px;padding:12px;border-radius:10px;background:#fff8e1;font-size:14.5px;line-height:1.4}
+.score{font-size:54px;font-weight:800;color:var(--blue);text-align:center;margin:6px 0}
+.center{text-align:center}
+.hidden{display:none}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{padding:8px 6px;border-bottom:1px solid #e3e8f3;text-align:left}
+th{color:#5a6478;font-weight:600}
+.small{font-size:13px;color:#5a6478}
+a.lnk{color:var(--blue);cursor:pointer;text-decoration:underline}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <!-- START -->
+  <div id="start" class="card">
+    <h1>Quick Quiz</h1>
+    <div class="sub">Topic 12: Parts of an Article · Language of Modern Media<br>5 questions · about 5 minutes</div>
+    <label for="name" style="font-weight:600">Your full name</label>
+    <input id="name" type="text" placeholder="e.g. Nguyen Van A" autocomplete="name" maxlength="60">
+    <button id="go" class="btn" disabled>Start quiz</button>
+    <p class="small center" style="margin-top:16px"><a class="lnk" id="adminLink">Teacher: view results</a></p>
+  </div>
+
+  <!-- QUESTION -->
+  <div id="quiz" class="hidden">
+    <div class="card">
+      <div class="prog"><i id="bar"></i></div>
+      <div class="meta"><span id="who"></span><span id="num"></span></div>
+      <div class="q" id="qtext"></div>
+      <div id="opts"></div>
+      <div id="why" class="why hidden"></div>
+      <button id="next" class="btn hidden">Next</button>
+    </div>
+  </div>
+
+  <!-- RESULT -->
+  <div id="result" class="card hidden">
+    <h1 class="center">Well done, <span id="rname"></span>!</h1>
+    <div class="score"><span id="rscore"></span>/5</div>
+    <p class="center" id="rmsg"></p>
+    <div id="review"></div>
+    <button id="again" class="btn alt">Next student / try again</button>
+  </div>
+
+  <!-- ADMIN -->
+  <div id="admin" class="card hidden">
+    <h1>Results</h1>
+    <div class="sub">Saved on this device only. <span id="cnt"></span></div>
+    <div style="overflow-x:auto"><table id="tbl"></table></div>
+    <button id="xlsx" class="btn">Export to Excel (.xlsx)</button>
+    <button id="clear" class="btn alt">Clear results on this device</button>
+    <button id="back" class="btn alt">Back</button>
+  </div>
+</div>
+
+<script>
+/* ===== CONFIG ===== */
+// Optional: paste a Google Apps Script Web App URL here to also collect every student's result into one Google Sheet.
+const SHEET_URL = "";
+const STORE_KEY = "topic12_quiz_results_v1";
+
+const QUESTIONS = [
+  {q:"Which part of an article tells you the name of the writer?",
+   o:["Dateline","Byline","Caption","Kicker"], a:1,
+   why:"The byline gives the writer’s name (and often their job or agency)."},
+  {q:"The first paragraph that answers most of the 5Ws is called the…",
+   o:["Lead (lede)","Nut graf","Sidebar","Pull quote"], a:0,
+   why:"The lead answers Who, What, When, Where, Why (and How)."},
+  {q:"In the inverted pyramid, where does the LEAST important information go?",
+   o:["In the headline","In the first paragraph","In the middle","At the end"], a:3,
+   why:"Editors cut from the bottom, so the least important facts go last."},
+  {q:"Which headline follows newspaper style best?",
+   o:["The President Has Visited Hanoi Yesterday","President visits Hanoi","A visit was made to Hanoi by the President","Yesterday, the President is visiting Hanoi"], a:1,
+   why:"Present simple for a past event, no articles, short and active."},
+  {q:"What do we call the short text under a photo that explains it?",
+   o:["Deck","Byline","Caption","Dateline"], a:2,
+   why:"A caption (or cutline) explains who and what is in the picture."}
+];
+const L = ["A","B","C","D"];
+const $ = id => document.getElementById(id);
+let name="", idx=0, answers=[];
+
+function show(id){ ["start","quiz","result","admin"].forEach(x=>$(x).classList.toggle("hidden",x!==id)); window.scrollTo(0,0); }
+
+$("name").addEventListener("input",()=>{ $("go").disabled = $("name").value.trim().length<2; });
+$("name").addEventListener("keydown",e=>{ if(e.key==="Enter" && !$("go").disabled) $("go").click(); });
+$("go").onclick=()=>{ name=$("name").value.trim(); idx=0; answers=[]; show("quiz"); render(); };
+
+function render(){
+  const Q=QUESTIONS[idx];
+  $("who").textContent=name; $("num").textContent="Question "+(idx+1)+" of "+QUESTIONS.length;
+  $("bar").style.width=(idx/QUESTIONS.length*100)+"%";
+  $("qtext").textContent=Q.q;
+  $("why").classList.add("hidden"); $("next").classList.add("hidden");
+  $("opts").innerHTML="";
+  Q.o.forEach((t,i)=>{
+    const b=document.createElement("button"); b.className="opt";
+    b.innerHTML="<b>"+L[i]+"</b><span></span>"; b.lastChild.textContent=t;
+    b.onclick=()=>pick(i); $("opts").appendChild(b);
+  });
+}
+function pick(i){
+  const Q=QUESTIONS[idx]; answers.push(i);
+  [...$("opts").children].forEach((b,k)=>{ b.disabled=true; if(k===Q.a) b.classList.add("ok"); else if(k===i) b.classList.add("bad"); });
+  $("why").textContent=(i===Q.a?"✓ Correct! ":"✗ The answer is "+L[Q.a]+". ")+"Why? "+Q.why;
+  $("why").classList.remove("hidden");
+  $("next").textContent = idx<QUESTIONS.length-1 ? "Next" : "See my score";
+  $("next").classList.remove("hidden");
+}
+$("next").onclick=()=>{ idx++; if(idx<QUESTIONS.length) render(); else finish(); };
+
+function finish(){
+  const score=answers.filter((a,i)=>a===QUESTIONS[i].a).length;
+  const rec={name, score, total:QUESTIONS.length, answers:answers.map(a=>L[a]), time:new Date().toLocaleString("en-GB")};
+  save(rec);
+  $("rname").textContent=name; $("rscore").textContent=score;
+  $("rmsg").textContent = score===5?"Perfect score! 🎉":score>=3?"Nice work!":"Keep going – review the slides and try again.";
+  $("review").innerHTML=QUESTIONS.map((Q,i)=>{
+    const ok=answers[i]===Q.a;
+    return '<p class="small"><b>'+(ok?"✓":"✗")+" Q"+(i+1)+".</b> "+(ok?"":"Your answer: "+L[answers[i]]+". ")+"Correct: "+L[Q.a]+" – "+Q.o[Q.a]+"</p>";
+  }).join("");
+  show("result");
+}
+function load(){ try{return JSON.parse(localStorage.getItem(STORE_KEY)||"[]");}catch(e){return [];} }
+function save(rec){
+  const all=load(); all.push(rec); try{localStorage.setItem(STORE_KEY,JSON.stringify(all));}catch(e){}
+  if(SHEET_URL){ try{ fetch(SHEET_URL,{method:"POST",mode:"no-cors",headers:{"Content-Type":"text/plain"},body:JSON.stringify(rec)}); }catch(e){} }
+}
+$("again").onclick=()=>{ $("name").value=""; $("go").disabled=true; show("start"); };
+
+/* ===== ADMIN ===== */
+function esc(s){return String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));}
+function showAdmin(){
+  const all=load();
+  $("cnt").textContent=all.length+" result(s).";
+  $("tbl").innerHTML="<tr><th>#</th><th>Name</th><th>Score</th><th>Time</th></tr>"+
+    all.map((r,i)=>"<tr><td>"+(i+1)+"</td><td>"+esc(r.name)+"</td><td>"+r.score+"/"+r.total+"</td><td>"+esc(r.time)+"</td></tr>").join("");
+  show("admin");
+}
+$("adminLink").onclick=showAdmin;
+$("back").onclick=()=>show("start");
+$("clear").onclick=()=>{ if(confirm("Clear all results saved on this device?")){ localStorage.removeItem(STORE_KEY); showAdmin(); } };
+if(location.hash==="#results") showAdmin();
+
+/* ===== Minimal .xlsx writer (no libraries, works offline) ===== */
+const crcT=(()=>{const t=[];for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0;}return t;})();
+function crc32(b){let c=0xFFFFFFFF;for(let i=0;i<b.length;i++)c=crcT[(c^b[i])&255]^(c>>>8);return (c^0xFFFFFFFF)>>>0;}
+function zip(files){
+  const enc=new TextEncoder(), parts=[], cen=[]; let off=0;
+  const u16=v=>[v&255,v>>8&255], u32=v=>[v&255,v>>8&255,v>>16&255,v>>24&255];
+  files.forEach(f=>{
+    const nm=enc.encode(f.name), d=enc.encode(f.data), c=crc32(d);
+    const lh=new Uint8Array([0x50,0x4b,3,4,...u16(20),...u16(0),...u16(0),...u16(0),...u16(0x21),...u32(c),...u32(d.length),...u32(d.length),...u16(nm.length),...u16(0)]);
+    parts.push(lh,nm,d);
+    cen.push(new Uint8Array([0x50,0x4b,1,2,...u16(20),...u16(20),...u16(0),...u16(0),...u16(0),...u16(0x21),...u32(c),...u32(d.length),...u32(d.length),...u16(nm.length),...u16(0),...u16(0),...u16(0),...u16(0),...u32(0),...u32(off)]),nm);
+    off+=lh.length+nm.length+d.length;
+  });
+  let cs=0; cen.forEach(x=>cs+=x.length);
+  const end=new Uint8Array([0x50,0x4b,5,6,...u16(0),...u16(0),...u16(files.length),...u16(files.length),...u32(cs),...u32(off),...u16(0)]);
+  return new Blob([...parts,...cen,end],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+}
+function xe(s){return String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));}
+function colName(i){return String.fromCharCode(65+i);}
+function exportXlsx(){
+  const all=load();
+  const head=["No.","Name","Score","Total","Percent","Q1","Q2","Q3","Q4","Q5","Time"];
+  const rows=[head].concat(all.map((r,i)=>[i+1,r.name,r.score,r.total,Math.round(r.score/r.total*100)+"%"].concat(r.answers,[r.time])));
+  const sheet='<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cols><col min="2" max="2" width="28" customWidth="1"/><col min="11" max="11" width="22" customWidth="1"/></cols><sheetData>'+
+    rows.map((r,ri)=>'<row r="'+(ri+1)+'">'+r.map((v,ci)=>{
+      const ref=colName(ci)+(ri+1);
+      return (typeof v==="number")?'<c r="'+ref+'"><v>'+v+'</v></c>':'<c r="'+ref+'" t="inlineStr"><is><t>'+xe(v)+'</t></is></c>';
+    }).join("")+'</row>').join("")+'</sheetData></worksheet>';
+  const files=[
+   {name:"[Content_Types].xml",data:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>'},
+   {name:"_rels/.rels",data:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'},
+   {name:"xl/workbook.xml",data:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Results" sheetId="1" r:id="rId1"/></sheets></workbook>'},
+   {name:"xl/_rels/workbook.xml.rels",data:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>'},
+   {name:"xl/worksheets/sheet1.xml",data:sheet}
+  ];
+  const blob=zip(files), a=document.createElement("a");
+  a.href=URL.createObjectURL(blob); a.download="Topic12_Quiz_Results.xlsx";
+  document.body.appendChild(a); a.click(); setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},500);
+}
+$("xlsx").onclick=()=>{ if(!load().length){alert("No results yet.");return;} exportXlsx(); };
+</script>
+</body>
+</html>
