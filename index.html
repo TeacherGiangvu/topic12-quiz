@@ -62,7 +62,7 @@
     <label for="pname">Full name</label>
     <input id="pname" maxlength="40" placeholder="e.g. Nguyen Van A" autocomplete="off">
     <div class="row" style="margin-top:20px"><button class="primary" id="go" disabled>Start quiz</button></div>
-    <p class="note"><a href="#results" id="adm" style="color:#777">Teacher: results &amp; Excel</a> <span id="conn" style="color:#e03131;display:none">· ⚠ Not connected to the Google Sheet</span><br><br>Enter your name, then answer 5 questions. Your score and time are recorded.</p>
+    <p class="note"><a href="#results" id="adm" style="color:#777">Teacher: results &amp; Excel</a> <span id="conn" class="hide" style="color:#e03131">· ⚠ Not connected to the Google Sheet</span><br><br>Enter your name, then answer 5 questions. Your score and time are recorded.</p>
   </section>
 
   <section id="quiz" class="card hide">
@@ -75,7 +75,7 @@
 
   <section id="result" class="card hide">
     <h1 id="rname">Well done!</h1>
-    <p class="sub" id="recmsg">Your result has been recorded.</p>
+    <p class="sub" id="recmsg"></p>
     <div class="big" id="rscore"></div>
     <div class="stats"><div><b id="rcorrect"></b>correct</div><div><b id="rtime"></b>total time</div></div>
     <div id="review"></div>
@@ -87,21 +87,25 @@
     <p class="sub" id="cnt"></p>
     <div class="stats" id="stats"></div>
     <div style="overflow-x:auto"><table id="tbl"></table></div>
-    <div class="row" style="gap:10px;flex-wrap:wrap"><button class="primary" id="xlsx">Export to Excel</button><button id="clear" style="background:#e03131;color:#fff">Clear</button><button id="back" style="background:#223771;color:#fff">Back</button></div>
+    <div class="row" style="gap:10px;flex-wrap:wrap">
+      <button class="primary" id="xlsx">Export to Excel</button>
+      <button id="refresh" style="background:#2fb344;color:#fff">Refresh</button>
+      <button id="back" style="background:#223771;color:#fff">Back</button>
+    </div>
   </section>
 
 </main>
 
 <script>
-// Apps Script web-app URL (optional). Results are always saved on this device and can be exported to Excel.
+// Google Sheet endpoint (Apps Script web app). Teacher code lives in the Sheet, tab "Cài đặt", cell B1.
 const ENDPOINT = 'https://script.google.com/macros/s/AKfycbxdTU6D4m6GUN1nnNBuWN_sRL-Q-o4mqNlShNzBOJEDvH593PkVqEKSZUQdV94cdeX-2A/exec';
 const QUIZ_ID = 'topic12';
-const STORE_KEY = 'topic12_quiz_results_v1';
+const STORE_KEY = 'topic12_quiz_results_v2';   // backup copy on this device
 
 const QUESTIONS = [
  {q:'Which part of an article tells you the name of the writer?', opts:['Dateline','Byline','Caption','Kicker'], ans:1,
-  why:'The byline gives the writer\u2019s name (and often their job or agency).'},
- {q:'The first paragraph that answers most of the 5Ws is called the\u2026', opts:['Lead (lede)','Nut graf','Sidebar','Pull quote'], ans:0,
+  why:'The byline gives the writer’s name (and often their job or agency).'},
+ {q:'The first paragraph that answers most of the 5Ws is called the…', opts:['Lead (lede)','Nut graf','Sidebar','Pull quote'], ans:0,
   why:'The lead answers Who, What, When, Where, Why (and How).'},
  {q:'In the inverted pyramid, where does the LEAST important information go?', opts:['In the headline','In the first paragraph','In the middle','At the end'], ans:3,
   why:'Editors cut from the bottom, so the least important facts go last.'},
@@ -110,123 +114,138 @@ const QUESTIONS = [
  {q:'What do we call the short text under a photo that explains it?', opts:['Deck','Byline','Caption','Dateline'], ans:2,
   why:'A caption (or cutline) explains who and what is in the picture.'}
 ];
+const N = QUESTIONS.length;
 
 const $ = id => document.getElementById(id);
-let sid = '', player = {name:'', cls:''}, i = 0, picked = -1, qStart = 0, t0 = 0, tick = null, results = [];
+const show = id => ['start','quiz','result','admin'].forEach(s => $(s).classList.toggle('hide', s !== id));
+const fmt = s => { s = Math.max(0, Math.round(s)); return Math.floor(s/60) + ':' + String(s%60).padStart(2,'0'); };
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
-function send(obj){
-  if(!ENDPOINT) return;
-  try{
-    fetch(ENDPOINT, {method:'POST', mode:'no-cors', headers:{'Content-Type':'text/plain;charset=utf-8'},
-      body: JSON.stringify(Object.assign({quiz:QUIZ_ID, sid, name:player.name, cls:'', t:Date.now()}, obj))}).catch(()=>{});
-  }catch(e){}
-}
-let online = null;
+let sid = '', name = '', i = 0, picked = -1, qStart = 0, t0 = 0, tick = null, results = [], online = null;
+
+/* ---------- connection to the Sheet ---------- */
 function checkConn(){
-  if(!ENDPOINT){ online=false; $('conn').style.display=''; return; }
-  fetch(ENDPOINT).then(r=>r.text()).then(t=>{ online = t.indexOf('endpoint OK')>-1; }).catch(()=>{ online=false; })
-   .finally(()=>{ $('conn').style.display = online ? 'none' : ''; });
+  fetch(ENDPOINT, {cache:'no-store'}).then(r => r.text())
+    .then(t => { online = t.indexOf('endpoint OK') > -1; })
+    .catch(() => { online = false; })
+    .finally(() => $('conn').classList.toggle('hide', online !== false));
 }
-const fmt = ms => { const s = Math.round(ms/1000); return Math.floor(s/60) + ':' + String(s%60).padStart(2,'0'); };
-function show(id){ ['start','quiz','result','admin'].forEach(s=>$(s).classList.toggle('hide', s!==id)); }
+// Sends the student's FULL state every time, so one lost request is repaired by the next one.
+function sync(done){
+  const correct = results.filter(r => r.ok).length;
+  const body = {quiz:QUIZ_ID, sid, name, done:!!done, score:correct, secs:(Date.now()-t0)/1000,
+    answers: results.map(r => 'ABCD'[r.choice] + (r.ok ? ' ✓' : ' ✗') + ' (' + Math.round(r.ms/1000) + 's)')};
+  fetch(ENDPOINT, {method:'POST', mode:'no-cors', keepalive:true,
+    headers:{'Content-Type':'text/plain;charset=utf-8'}, body:JSON.stringify(body)}).catch(() => {});
+}
 
-function chk(){ $('go').disabled = $('pname').value.trim().length < 2; }
+/* ---------- start ---------- */
+const chk = () => { $('go').disabled = $('pname').value.trim().length < 2; };
 $('pname').oninput = chk;
-chk();
-
+$('pname').onkeydown = e => { if (e.key === 'Enter' && !$('go').disabled) $('go').click(); };
 $('go').onclick = () => {
-  player = {name:$('pname').value.trim(), cls:''};
-  sid = Date.now().toString(36) + Math.random().toString(36).slice(2,7);
+  name = $('pname').value.trim().replace(/\s+/g, ' ');
+  sid = Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   i = 0; results = []; t0 = Date.now();
-  send({type:'join', total:QUESTIONS.length});
-  $('timer').classList.remove('hide');
-  tick = setInterval(()=>{ $('timer').textContent = fmt(Date.now()-t0); }, 500);
+  sync(false);
+  $('timer').textContent = '0:00'; $('timer').classList.remove('hide');
+  clearInterval(tick); tick = setInterval(() => { $('timer').textContent = fmt((Date.now()-t0)/1000); }, 500);
   show('quiz'); load();
 };
 
+/* ---------- questions ---------- */
 function load(){
   const Q = QUESTIONS[i]; picked = -1; qStart = Date.now();
-  send({type:'question', q:i});
-  $('qn').textContent = 'Question ' + (i+1) + ' of ' + QUESTIONS.length;
-  $('pl').textContent = player.name;
-  $('bar').style.width = (i/QUESTIONS.length*100) + '%';
+  $('qn').textContent = 'Question ' + (i+1) + ' of ' + N;
+  $('pl').textContent = name;
+  $('bar').style.width = (i/N*100) + '%';
   $('qt').textContent = Q.q;
   $('next').disabled = true;
-  $('next').textContent = i === QUESTIONS.length-1 ? 'Finish' : 'Next';
+  $('next').textContent = i === N-1 ? 'Finish' : 'Next';
   const box = $('opts'); box.innerHTML = '';
-  Q.opts.forEach((t,k)=>{
+  Q.opts.forEach((t, k) => {
     const b = document.createElement('button');
     b.className = 'opt'; b.textContent = 'ABCD'[k] + '.  ' + t;
-    b.onclick = () => { picked = k; [...box.children].forEach((c,n)=>c.classList.toggle('sel', n===k)); $('next').disabled = false; };
+    b.onclick = () => { picked = k; [...box.children].forEach((c, n) => c.classList.toggle('sel', n === k)); $('next').disabled = false; };
     box.appendChild(b);
   });
+  window.scrollTo(0, 0);
 }
-
 $('next').onclick = () => {
-  if(picked < 0) return;
-  const Q = QUESTIONS[i], ok = picked === Q.ans, ms = Date.now() - qStart;
-  results.push({choice:picked, ok, ms});
-  const correct = results.filter(r=>r.ok).length;
-  send({type:'answer', q:i, choice:picked, ok, ms, score:correct, lives:3});
-  if(i < QUESTIONS.length-1){ i++; load(); }
-  else finish();
+  if (picked < 0 || $('next').disabled) return;
+  $('next').disabled = true;                       // no double-click
+  results.push({choice:picked, ok:picked === QUESTIONS[i].ans, ms:Date.now()-qStart});
+  if (i < N-1) { sync(false); i++; load(); } else finish();
 };
 
+/* ---------- result ---------- */
 function finish(){
-  clearInterval(tick);
-  const correct = results.filter(r=>r.ok).length, total = results.reduce((a,r)=>a+r.ms,0);
-  send({type:'finish', status:'done', score:correct, lives:3, correct, secs:Math.round((Date.now()-t0)/1000)});
-  saveRec({name:player.name, score:correct, total:QUESTIONS.length, answers:results.map(r=>'ABCD'[r.choice]), correctFlags:results.map(r=>r.ok?1:0), secs:Math.round(total/1000), time:new Date().toLocaleString('en-GB')});
-  $('timer').classList.add('hide');
-  $('rname').textContent = correct === QUESTIONS.length ? 'Perfect, ' + player.name + '!' : 'Well done, ' + player.name + '!';
-  $('rscore').textContent = correct + ' / ' + QUESTIONS.length;
-  $('rcorrect').textContent = correct; $('rtime').textContent = fmt(total);
+  clearInterval(tick); $('timer').classList.add('hide');
+  const correct = results.filter(r => r.ok).length, secs = (Date.now()-t0)/1000;
+  sync(true);
+  saveLocal({start:new Date(t0).toLocaleString('en-GB'), name, status:'Xong', score:correct, total:N,
+    q:results.map(r => 'ABCD'[r.choice] + (r.ok ? ' ✓' : ' ✗')), secs:Math.round(secs), sid});
+  $('rname').textContent = (correct === N ? 'Perfect, ' : 'Well done, ') + name + '!';
+  $('recmsg').textContent = online === false
+    ? 'Your result is saved on this device. Please show this screen to your teacher.'
+    : 'Your result has been recorded.';
+  $('rscore').textContent = correct + ' / ' + N;
+  $('rcorrect').textContent = correct; $('rtime').textContent = fmt(secs);
   $('review').innerHTML = '';
-  QUESTIONS.forEach((Q,n)=>{
+  QUESTIONS.forEach((Q, n) => {
     const r = results[n], d = document.createElement('div'); d.className = 'rev';
-    const t = document.createElement('div'); t.innerHTML = '<b></b><span class="tag ' + (r.ok?'ok':'no') + '">' + (r.ok?'correct':'wrong') + '</span>';
+    const t = document.createElement('div');
+    t.innerHTML = '<b></b><span class="tag ' + (r.ok ? 'ok' : 'no') + '">' + (r.ok ? 'correct' : 'wrong') + '</span>';
     t.firstChild.textContent = (n+1) + '. ' + Q.q;
     const a = document.createElement('small');
     a.textContent = (r.ok ? 'Your answer: ' + Q.opts[Q.ans] : 'Your answer: ' + Q.opts[r.choice] + '  →  Correct: ' + Q.opts[Q.ans]) + '. ' + Q.why;
     d.append(t, a); $('review').appendChild(d);
   });
-  $('recmsg').textContent = online===false ? 'Your result is saved on this device. Please show this screen to your teacher.' : 'Your result has been recorded.';
-  show('result');
+  show('result'); window.scrollTo(0, 0);
 }
-document.addEventListener('keydown', e=>{
-  if(e.key==='Enter' && !$('start').classList.contains('hide') && !$('go').disabled) $('go').click();
-});
+$('again').onclick = () => { $('pname').value = ''; chk(); show('start'); window.scrollTo(0, 0); $('pname').focus(); };
 
-function loadRecs(){ try{return JSON.parse(localStorage.getItem(STORE_KEY)||'[]');}catch(e){return [];} }
-function saveRec(r){ const a=loadRecs(); a.push(r); try{localStorage.setItem(STORE_KEY,JSON.stringify(a));}catch(e){} }
-$('again').onclick = () => { $('pname').value=''; chk(); show('start'); window.scrollTo(0,0); };
-const esc = s => String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+/* ---------- local backup ---------- */
+function loadLocal(){ try { return JSON.parse(localStorage.getItem(STORE_KEY) || '[]'); } catch(e) { return []; } }
+function saveLocal(r){ const a = loadLocal(); a.push(r); try { localStorage.setItem(STORE_KEY, JSON.stringify(a)); } catch(e) {} }
+
+/* ---------- teacher view ---------- */
+let adminRows = [];
 function showAdmin(){
   show('admin');
-  let key=sessionStorage.getItem('t12key')||'';
-  if(!key){ key=prompt('Teacher access code:')||''; if(!key){ show('start'); return; } }
-  $('cnt').textContent='Loading from Google Sheet...'; $('tbl').innerHTML=''; $('stats').innerHTML='';
-  fetch(ENDPOINT+'?action=results&key='+encodeURIComponent(key)).then(r=>r.json()).then(d=>{
-    if(!d.ok){ sessionStorage.removeItem('t12key'); $('cnt').textContent='Wrong access code. Reload and try again.'; return; }
-    sessionStorage.setItem('t12key',key); renderAdmin(d.rows);
-  }).catch(()=>{ $('cnt').textContent='Cannot reach the server (showing results saved on this device only).'; renderAdmin(loadRecs().map(r=>({name:r.name,status:'Xong',score:r.score,total:r.total,secs:r.secs,q:[]})),true); });
+  let key = sessionStorage.getItem('t12key') || '';
+  if (!key) { key = (prompt('Teacher access code:') || '').trim(); if (!key) { show('start'); return; } }
+  $('cnt').textContent = 'Loading from Google Sheet…'; $('tbl').innerHTML = ''; $('stats').innerHTML = '';
+  fetch(ENDPOINT + '?action=results&key=' + encodeURIComponent(key), {cache:'no-store'})
+    .then(r => r.json()).then(d => {
+      if (!d.ok) { sessionStorage.removeItem('t12key'); $('cnt').textContent = 'Wrong access code. Press Refresh to try again.'; adminRows = []; return; }
+      sessionStorage.setItem('t12key', key); renderAdmin(d.rows, false);
+    })
+    .catch(() => renderAdmin(loadLocal(), true));
 }
-function renderAdmin(rows,local){
-  const done=rows.filter(r=>r.status==='Xong'), n=done.length;
-  const avg=n?(done.reduce((a,r)=>a+Number(r.score),0)/n):0, avgT=n?Math.round(done.reduce((a,r)=>a+Number(r.secs||0),0)/n):0;
-  if(!local) $('cnt').textContent=rows.length+' student(s): '+n+' finished, '+(rows.length-n)+' in progress.';
-  const wrong=[0,1,2,3,4].map(i=>done.filter(r=>String(r.q[i]||'').indexOf('✗')>-1).length);
-  $('stats').innerHTML='<div><b>'+avg.toFixed(1)+'</b>avg score</div><div><b>'+fmt(avgT*1000)+'</b>avg time</div><div><b>'+(wrong.indexOf(Math.max(...wrong))+1)+'</b>hardest Q</div>';
-  const sorted=rows.slice().sort((x,y)=>(y.score-x.score)||((x.secs||9e9)-(y.secs||9e9)));
-  $('tbl').innerHTML='<tr><th>#</th><th>Name</th><th>Status</th><th>Score</th><th>Time</th><th>Q1</th><th>Q2</th><th>Q3</th><th>Q4</th><th>Q5</th></tr>'+sorted.map((r,i)=>'<tr><td>'+(i+1)+'</td><td>'+esc(r.name)+'</td><td>'+esc(r.status)+'</td><td>'+r.score+'/'+r.total+'</td><td>'+(r.secs?fmt(r.secs*1000):'')+'</td>'+[0,1,2,3,4].map(k=>'<td>'+esc(String(r.q[k]||'').replace(/\s*\(.*\)/,''))+'</td>').join('')+'</tr>').join('')
-   +'<tr><td></td><td><b>Wrong per Q</b></td><td></td><td></td><td></td>'+wrong.map(w=>'<td><b>'+w+'</b></td>').join('')+'</tr>';
-  window._rows=sorted;
+function renderAdmin(rows, local){
+  const done = rows.filter(r => r.status === 'Xong'), n = done.length;
+  $('cnt').textContent = local
+    ? 'Cannot reach the Google Sheet – showing ' + rows.length + ' result(s) saved on this device only.'
+    : rows.length + ' student(s): ' + n + ' finished, ' + (rows.length - n) + ' in progress.';
+  const avg = n ? done.reduce((a, r) => a + Number(r.score), 0) / n : 0;
+  const avgT = n ? done.reduce((a, r) => a + Number(r.secs || 0), 0) / n : 0;
+  const wrong = QUESTIONS.map((_, k) => done.filter(r => String(r.q[k] || '').indexOf('✗') > -1).length);
+  const hardest = n && Math.max(...wrong) > 0 ? 'Q' + (wrong.indexOf(Math.max(...wrong)) + 1) : '–';
+  $('stats').innerHTML = '<div><b>' + avg.toFixed(1) + '/' + N + '</b>avg score</div><div><b>' + fmt(avgT) + '</b>avg time</div><div><b>' + hardest + '</b>hardest</div>';
+  adminRows = rows.slice().sort((x, y) => (y.score - x.score) || ((x.secs || 9e9) - (y.secs || 9e9)));
+  const qh = QUESTIONS.map((_, k) => '<th>Q' + (k+1) + '</th>').join('');
+  $('tbl').innerHTML = '<tr><th>#</th><th>Name</th><th>Status</th><th>Score</th><th>Time</th>' + qh + '</tr>'
+    + adminRows.map((r, k) => '<tr><td>' + (k+1) + '</td><td>' + esc(r.name) + '</td><td>' + (r.status === 'Xong' ? 'Done' : 'In progress') + '</td><td>'
+      + r.score + '/' + r.total + '</td><td>' + (r.secs ? fmt(r.secs) : '') + '</td>'
+      + QUESTIONS.map((_, q) => '<td>' + esc(String(r.q[q] || '').replace(/\s*\(.*\)/, '')) + '</td>').join('') + '</tr>').join('')
+    + '<tr><td></td><td colspan="4"><b>Wrong answers per question</b></td>' + wrong.map(w => '<td><b>' + w + '</b></td>').join('') + '</tr>';
 }
 $('adm').onclick = e => { e.preventDefault(); showAdmin(); };
-$('back').onclick = () => show('start');
-$('clear').onclick = () => { if(confirm('Clear results saved on this device only? (Google Sheet is not affected)')){ localStorage.removeItem(STORE_KEY); showAdmin(); } };
-if(location.hash==='#results') showAdmin();
-checkConn();
+$('refresh').onclick = showAdmin;
+$('back').onclick = () => { show('start'); history.replaceState(null, '', location.pathname + location.search); };
+$('xlsx').onclick = () => { if (!adminRows.length) { alert('No results yet.'); return; } exportXlsx(adminRows); };
+
 /* ===== Minimal .xlsx writer (no libraries, works offline) ===== */
 const crcT=(()=>{const t=[];for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0;}return t;})();
 function crc32(b){let c=0xFFFFFFFF;for(let i=0;i<b.length;i++)c=crcT[(c^b[i])&255]^(c>>>8);return (c^0xFFFFFFFF)>>>0;}
@@ -246,28 +265,31 @@ function zip(files){
 }
 function xe(s){return String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));}
 function colName(i){return String.fromCharCode(65+i);}
-function exportXlsx(){
-  const all=loadRecs();
-  const head=["No.","Name","Score","Total","Percent","Time (s)","Q1","Q2","Q3","Q4","Q5","Finished at"];
-  const rows=[head].concat(all.map((r,i)=>[i+1,r.name,r.score,r.total,Math.round(r.score/r.total*100)+"%",r.secs].concat(r.answers,[r.time])));
-  const sheet='<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cols><col min="2" max="2" width="28" customWidth="1"/><col min="12" max="12" width="22" customWidth="1"/></cols><sheetData>'+
-    rows.map((r,ri)=>'<row r="'+(ri+1)+'">'+r.map((v,ci)=>{
-      const ref=colName(ci)+(ri+1);
-      return (typeof v==="number")?'<c r="'+ref+'"><v>'+v+'</v></c>':'<c r="'+ref+'" t="inlineStr"><is><t>'+xe(v)+'</t></is></c>';
-    }).join("")+'</row>').join("")+'</sheetData></worksheet>';
-  const files=[
-   {name:"[Content_Types].xml",data:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>'},
-   {name:"_rels/.rels",data:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'},
-   {name:"xl/workbook.xml",data:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Results" sheetId="1" r:id="rId1"/></sheets></workbook>'},
-   {name:"xl/_rels/workbook.xml.rels",data:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>'},
-   {name:"xl/worksheets/sheet1.xml",data:sheet}
+function colName(i){ return i < 26 ? String.fromCharCode(65+i) : 'A' + String.fromCharCode(65+i-26); }
+function exportXlsx(rows){
+  const head = ['No.','Name','Status','Score','Total','Percent','Time (s)'].concat(QUESTIONS.map((_, k) => 'Q' + (k+1)), ['Started']);
+  const data = [head].concat(rows.map((r, k) => [k+1, r.name, r.status === 'Xong' ? 'Done' : 'In progress', Number(r.score), Number(r.total),
+    Math.round(r.score / r.total * 100) + '%', Number(r.secs || 0)].concat(QUESTIONS.map((_, q) => String(r.q[q] || '')), [String(r.start || '')])));
+  const sheet = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cols><col min="2" max="2" width="28" customWidth="1"/><col min="13" max="13" width="22" customWidth="1"/></cols><sheetData>' +
+    data.map((r, ri) => '<row r="' + (ri+1) + '">' + r.map((v, ci) => {
+      const ref = colName(ci) + (ri+1);
+      return (typeof v === 'number' && isFinite(v)) ? '<c r="' + ref + '"><v>' + v + '</v></c>' : '<c r="' + ref + '" t="inlineStr"><is><t>' + xe(v) + '</t></is></c>';
+    }).join('') + '</row>').join('') + '</sheetData></worksheet>';
+  const files = [
+   {name:'[Content_Types].xml', data:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>'},
+   {name:'_rels/.rels', data:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'},
+   {name:'xl/workbook.xml', data:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Results" sheetId="1" r:id="rId1"/></sheets></workbook>'},
+   {name:'xl/_rels/workbook.xml.rels', data:'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>'},
+   {name:'xl/worksheets/sheet1.xml', data:sheet}
   ];
-  const blob=zip(files), a=document.createElement("a");
-  a.href=URL.createObjectURL(blob); a.download="Topic12_Quiz_Results.xlsx";
-  document.body.appendChild(a); a.click(); setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},500);
+  const blob = zip(files), a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = 'Topic12_Quiz_Results.xlsx';
+  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
 }
 
-$('xlsx').onclick = () => { if(!loadRecs().length){alert('No results yet.');return;} exportXlsx(); };
+chk();
+checkConn();
+if (location.hash === '#results') showAdmin();
 </script>
 </body>
 </html>
