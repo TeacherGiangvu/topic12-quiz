@@ -175,7 +175,7 @@ $('next').onclick = () => {
 function finish(){
   clearInterval(tick);
   const correct = results.filter(r=>r.ok).length, total = results.reduce((a,r)=>a+r.ms,0);
-  send({type:'finish', status:'done', score:correct, lives:3, correct});
+  send({type:'finish', status:'done', score:correct, lives:3, correct, secs:Math.round((Date.now()-t0)/1000)});
   saveRec({name:player.name, score:correct, total:QUESTIONS.length, answers:results.map(r=>'ABCD'[r.choice]), correctFlags:results.map(r=>r.ok?1:0), secs:Math.round(total/1000), time:new Date().toLocaleString('en-GB')});
   $('timer').classList.add('hide');
   $('rname').textContent = correct === QUESTIONS.length ? 'Perfect, ' + player.name + '!' : 'Well done, ' + player.name + '!';
