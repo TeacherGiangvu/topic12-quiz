@@ -43,6 +43,11 @@
   .rev small{color:#555}
   .tag{display:inline-block;font-size:12px;font-weight:bold;padding:2px 8px;border-radius:10px;margin-left:6px}
   .tag.ok{background:#dff5e3;color:#1b6b2c}.tag.no{background:#fde2e2;color:#a61e1e}
+  .send{display:flex;align-items:center;justify-content:center;gap:10px;font-size:18px;font-weight:bold;padding:16px;border-radius:8px;background:#f4f6fd;border:2px solid #c6cde8;margin:18px 0 8px}
+  .send.ok{background:#dff5e3;border-color:var(--green);color:#1b6b2c}
+  .send.err{background:#fde2e2;border-color:var(--red);color:#a61e1e}
+  .spin{width:18px;height:18px;border:3px solid #c6cde8;border-top-color:var(--navy);border-radius:50%;animation:sp 1s linear infinite}
+  @keyframes sp{to{transform:rotate(360deg)}}
   .hide{display:none}
   table{width:100%;border-collapse:collapse;font-size:14px;margin-bottom:14px}
   th,td{padding:7px 6px;border-bottom:1px solid #dde2f3;text-align:left}
@@ -73,13 +78,12 @@
     <div class="row"><button class="primary" id="next" disabled>Next</button></div>
   </section>
 
-  <section id="result" class="card hide">
-    <h1 id="rname">Well done!</h1>
-    <p class="sub" id="recmsg"></p>
-    <div class="big" id="rscore"></div>
-    <div class="stats"><div><b id="rcorrect"></b>correct</div><div><b id="rtime"></b>total time</div></div>
-    <div id="review"></div>
-    <div class="row"><button class="primary" id="again">Next student</button></div>
+  <section id="result" class="card hide" style="text-align:center">
+    <h1 id="rname">Thank you!</h1>
+    <p class="sub">You have finished the quiz.</p>
+    <div id="sendbox" class="send"><span id="sendicon" class="spin"></span><span id="sendmsg">Sending your result to your teacher…</span></div>
+    <div class="row hide" id="retryrow" style="justify-content:center"><button class="primary" id="retry">Try again</button></div>
+    <p class="note" id="closemsg"></p>
   </section>
 
   <section id="admin" class="card hide">
@@ -131,6 +135,11 @@ function checkConn(){
     .finally(() => $('conn').classList.toggle('hide', online !== false));
 }
 // Sends the student's FULL state every time, so one lost request is repaired by the next one.
+function payload(done, secs){
+  const correct = results.filter(r => r.ok).length;
+  return {quiz:QUIZ_ID, sid, name, done:!!done, score:correct, secs,
+    answers: results.map(r => 'ABCD'[r.choice] + (r.ok ? ' ✓' : ' ✗') + ' (' + Math.round(r.ms/1000) + 's)')};
+}
 function sync(done){
   const correct = results.filter(r => r.ok).length;
   const body = {quiz:QUIZ_ID, sid, name, done:!!done, score:correct, secs:(Date.now()-t0)/1000,
@@ -179,31 +188,40 @@ $('next').onclick = () => {
 };
 
 /* ---------- result ---------- */
+let finalSecs = 0, sent = false;
 function finish(){
   clearInterval(tick); $('timer').classList.add('hide');
-  const correct = results.filter(r => r.ok).length, secs = (Date.now()-t0)/1000;
-  sync(true);
+  const correct = results.filter(r => r.ok).length;
+  finalSecs = (Date.now()-t0)/1000;
   saveLocal({start:new Date(t0).toLocaleString('en-GB'), name, status:'Xong', score:correct, total:N,
-    q:results.map(r => 'ABCD'[r.choice] + (r.ok ? ' ✓' : ' ✗')), secs:Math.round(secs), sid});
-  $('rname').textContent = (correct === N ? 'Perfect, ' : 'Well done, ') + name + '!';
-  $('recmsg').textContent = online === false
-    ? 'Your result is saved on this device. Please show this screen to your teacher.'
-    : 'Your result has been recorded.';
-  $('rscore').textContent = correct + ' / ' + N;
-  $('rcorrect').textContent = correct; $('rtime').textContent = fmt(secs);
-  $('review').innerHTML = '';
-  QUESTIONS.forEach((Q, n) => {
-    const r = results[n], d = document.createElement('div'); d.className = 'rev';
-    const t = document.createElement('div');
-    t.innerHTML = '<b></b><span class="tag ' + (r.ok ? 'ok' : 'no') + '">' + (r.ok ? 'correct' : 'wrong') + '</span>';
-    t.firstChild.textContent = (n+1) + '. ' + Q.q;
-    const a = document.createElement('small');
-    a.textContent = (r.ok ? 'Your answer: ' + Q.opts[Q.ans] : 'Your answer: ' + Q.opts[r.choice] + '  →  Correct: ' + Q.opts[Q.ans]) + '. ' + Q.why;
-    d.append(t, a); $('review').appendChild(d);
-  });
+    q:results.map(r => 'ABCD'[r.choice] + (r.ok ? ' ✓' : ' ✗')), secs:Math.round(finalSecs), sid});
+  $('rname').textContent = 'Thank you, ' + name + '!';
   show('result'); window.scrollTo(0, 0);
+  sendFinal(3);
 }
-$('again').onclick = () => { $('pname').value = ''; chk(); show('start'); window.scrollTo(0, 0); $('pname').focus(); };
+// Final result: waits for the server's "ok" so the student sees whether it really arrived.
+function sendFinal(tries){
+  $('sendbox').className = 'send'; $('sendicon').className = 'spin'; $('sendicon').textContent = '';
+  $('sendmsg').textContent = 'Sending your result to your teacher…';
+  $('retryrow').classList.add('hide'); $('closemsg').textContent = '';
+  fetch(ENDPOINT, {method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body:JSON.stringify(payload(true, finalSecs))})
+    .then(r => r.text()).then(t => { if (t.trim() !== 'ok') throw new Error(t); done(); })
+    .catch(() => { if (tries > 1) setTimeout(() => sendFinal(tries - 1), 2000); else failed(); });
+}
+function done(){
+  sent = true;
+  $('sendbox').className = 'send ok'; $('sendicon').className = ''; $('sendicon').textContent = '✓';
+  $('sendmsg').textContent = 'Your result has been sent to your teacher.';
+  $('closemsg').textContent = 'You can close this page now.';
+}
+function failed(){
+  $('sendbox').className = 'send err'; $('sendicon').className = ''; $('sendicon').textContent = '⚠';
+  $('sendmsg').textContent = 'Your result has NOT been sent yet.';
+  $('retryrow').classList.remove('hide');
+  $('closemsg').textContent = 'Please check your internet connection and tap "Try again". Do not close this page.';
+}
+$('retry').onclick = () => sendFinal(1);
+window.addEventListener('beforeunload', e => { if (!$('result').classList.contains('hide') && !sent) { e.preventDefault(); e.returnValue = ''; } });
 
 /* ---------- local backup ---------- */
 function loadLocal(){ try { return JSON.parse(localStorage.getItem(STORE_KEY) || '[]'); } catch(e) { return []; } }
